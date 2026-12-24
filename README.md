@@ -34,7 +34,7 @@ python-broadlink. Neuere unbekannte Typen (ab 0x5000) behandelt es wie RM4.
 
 ## Voraussetzungen
 
-- IP-Symcon ab 8.0, geschrieben für 9.0 auf einer SymBox
+- IP-Symcon ab 9.1 (bis Modulversion 1.0: ab 8.0)
 - PHP-Erweiterungen **openssl** und **sockets** (bei Symcon dabei)
 - Broadlink RM4 pro oder RM4 mini, in der Broadlink-App eingerichtet und
   **entsperrt** („Gerät sperren“ aus). Ein gesperrtes Gerät lehnt jede
@@ -77,6 +77,25 @@ Broadcast und hilft deshalb nur im selben Netz.
    richten. Die Zeile darüber meldet „… gelernt“ oder den Fehler.
 5. Optional unter **Befehls-Schalter** die Befehle ankreuzen, die einen
    eigenen Schalter bekommen sollen, und **Änderungen übernehmen**.
+
+### Umstieg auf Version 1.1
+
+Version 1.1 baut auf `IPSModuleStrict` und den Darstellungen von IP-Symcon
+9.1 auf. Instanz, gelernte Befehle, Variablen, Idents und Funktionen
+bleiben. Was sich ändert:
+
+- Die Befehls-Schalter haben ein anderes Icon (Funksignal).
+- Das Modul ändert die Eigenschaften der Instanz nicht mehr selbst. Ein neu
+  gelernter Befehl steht sofort in allen Listen. Ist das Formular dabei
+  offen, zeigt die Konsole die Liste **Befehls-Schalter** als ungespeicherte
+  Änderung an; übernehmen oder verwerfen ist beides richtig, solange man
+  keine Haken gesetzt hat.
+- Wer einen angekreuzten Befehl löscht und unter demselben Namen neu lernt,
+  bekommt seinen Schalter wieder (als neue Variable), solange die Instanz
+  dazwischen nicht neu gespeichert wurde.
+- Fremde Skripte können die Variablen der Instanz nicht mehr beschreiben
+  (`SetValue` von außen scheitert). Lesen geht wie bisher, schalten über
+  `RequestAction` und die Funktionen unten.
 
 ## Codes aus dem früheren Broadlink-Skript
 
