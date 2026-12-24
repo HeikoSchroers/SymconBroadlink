@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../libs/Broadlink.php';
+require_once __DIR__ . '/../libs/Darstellung.php';
 
 use SymconBroadlink\AuthException;
 use SymconBroadlink\Device;
@@ -23,27 +24,28 @@ use SymconBroadlink\Protocol;
  * Gelernte Codes stehen im Attribut "Codes" (Name => Base64). Auf Wunsch
  * bekommt jeder Befehl eine Schalter-Variable, die beim Einschalten den
  * Code sendet und danach wieder auf Aus faellt (Taster, z. B. fuer die
- * HomeKit-Bridge).
+ * HomeKit-Bridge). Die Eigenschaft "CommandSwitches" haelt nur die Haken,
+ * die der Benutzer im Formular uebernommen hat; das Modul schreibt sie
+ * nicht. Das Formular fuehrt beides zusammen (schalterListe).
  *
  * Lernen wartet bis zu 30 s auf eine Taste. Aus dem Formular laeuft es
  * deshalb in einem eigenen Thread (RunLearning), damit die Konsole nicht
  * haengt.
  */
-class BroadlinkDevice extends IPSModule
+class BroadlinkDevice extends IPSModuleStrict
 {
-    // Darstellung von IP-Symcon (/usr/share/symcon/presentations/)
-    private const P_SCHALTER = '{60AE6B26-B3E2-BDB1-A3A1-BE232940664B}';
+    use \SymconBroadlink\Darstellung;
 
     private const LERNZEIT = 30;
 
     // Status der Instanz (form.json)
-    private const S_NICHT_ERREICHBAR = 201;
-    private const S_GESPERRT = 202;
-    private const S_ABGELEHNT = 203;
+    private const S_NICHT_ERREICHBAR = IS_EBASE + 1;
+    private const S_GESPERRT = IS_EBASE + 2;
+    private const S_ABGELEHNT = IS_EBASE + 3;
 
     private string $letzterFehler = '';
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
 
@@ -60,7 +62,7 @@ class BroadlinkDevice extends IPSModule
         $this->RegisterTimer('Ping', 0, 'BL_Ping($_IPS[\'TARGET\']);');
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
 
@@ -77,7 +79,7 @@ class BroadlinkDevice extends IPSModule
         }
     }
 
-    public function RequestAction($Ident, $Value)
+    public function RequestAction(string $Ident, mixed $Value): void
     {
         if (str_starts_with($Ident, 'CMD_')) {
             foreach (array_keys($this->codes()) as $name) {
@@ -97,26 +99,15 @@ class BroadlinkDevice extends IPSModule
         throw new Exception('Unbekannter Ident ' . $Ident);
     }
 
-    public function GetConfigurationForm()
+    public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
-        $codes = $this->codes();
-
-        $liste = [];
-        $optionen = [];
-        foreach ($codes as $name => $code) {
-            $laenge = strlen((string) base64_decode($code));
-            $liste[] = ['Name' => $name, 'Bytes' => $laenge, 'Code' => strlen($code) > 48 ? substr($code, 0, 48) . '…' : $code];
-            $optionen[] = ['caption' => $name, 'value' => $name];
-        }
-        if (!$optionen) {
-            $optionen[] = ['caption' => '(noch keine Befehle)', 'value' => ''];
-        }
+        $optionen = $this->befehlsAuswahl();
 
         $info = $this->ReadAttributeString('LearnInfo');
         $gefunden = $this->ReadAttributeString('FoundAddress');
         $form['actions'] = $this->formularFuellen($form['actions'], [
-            'Commands'     => ['values' => $liste],
+            'Commands'     => ['values' => $this->befehlsListe()],
             'Command'      => ['options' => $optionen, 'value' => $optionen[0]['value']],
             'LearnInfo'    => ['caption' => $info !== '' ? $info : 'Namen eintragen, „Lernen“ drücken und innerhalb von 30 Sekunden die Taste der Original-Fernbedienung auf das Broadlink-Gerät richten.'],
             'FoundAddress' => ['caption' => 'Zuletzt gefunden unter ' . $gefunden . ' (abweichend von der eingetragenen Adresse)', 'visible' => $gefunden !== ''],
@@ -124,7 +115,7 @@ class BroadlinkDevice extends IPSModule
         $form['elements'] = $this->formularFuellen($form['elements'], [
             'CommandSwitches' => ['values' => $this->schalterListe()],
         ]);
-        return json_encode($form);
+        return (string) json_encode($form);
     }
 
     // ===================== Oeffentliche Funktionen =====================
@@ -339,7 +330,7 @@ class BroadlinkDevice extends IPSModule
      * zurueck oder null bei Fehler; mit $warnen als Warnung fuer den
      * Aufrufer (Formular, Skript, Visualisierung).
      */
-    private function ausfuehren(callable $befehl, bool $warnen = true, int $warten = 15000)
+    private function ausfuehren(callable $befehl, bool $warnen = true, int $warten = 15000): mixed
     {
         $sperre = 'BL_' . $this->InstanceID;
         if (!IPS_SemaphoreEnter($sperre, $warten)) {
@@ -365,7 +356,7 @@ class BroadlinkDevice extends IPSModule
         }
     }
 
-    private function fehler(string $text, bool $warnen)
+    private function fehler(string $text, bool $warnen): null
     {
         $this->letzterFehler = $text;
         $this->SendDebug('Fehler', $text, 0);
@@ -433,36 +424,58 @@ class BroadlinkDevice extends IPSModule
 
     private function codesSpeichern(array $codes): void
     {
+        $vorher = $this->schalterListe();
         ksort($codes, SORT_NATURAL | SORT_FLAG_CASE);
         $this->WriteAttributeString('Codes', json_encode($codes, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_FORCE_OBJECT));
 
-        // Die Schalter-Liste haengt an der Eigenschaft: neue Befehle dort
-        // ergaenzen, geloeschte entfernen, die Haken bleiben erhalten.
-        $liste = json_encode($this->schalterListe());
-        if ($liste !== $this->ReadPropertyString('CommandSwitches')) {
-            IPS_SetProperty($this->InstanceID, 'CommandSwitches', $liste);
-            IPS_ApplyChanges($this->InstanceID);
-        } else {
-            $this->registerVariables();
+        $this->registerVariables();
+
+        // Ein offenes Formular nachziehen. Die Schalter-Liste nur bei
+        // Aenderung: Die Konsole zeigt sie danach als ungespeichert an.
+        $optionen = $this->befehlsAuswahl();
+        $this->UpdateFormField('Commands', 'values', json_encode($this->befehlsListe()));
+        $this->UpdateFormField('Command', 'options', json_encode($optionen));
+        $this->UpdateFormField('Command', 'value', $optionen[0]['value']);
+        $liste = $this->schalterListe();
+        if ($liste !== $vorher) {
+            $this->UpdateFormField('CommandSwitches', 'values', json_encode($liste));
         }
-        $this->ReloadForm();
+    }
+
+    /** Zeilen der Liste "Gelernte Befehle" im Formular. */
+    private function befehlsListe(): array
+    {
+        $liste = [];
+        foreach ($this->codes() as $name => $code) {
+            $laenge = strlen((string) base64_decode($code));
+            $liste[] = ['Name' => (string) $name, 'Bytes' => $laenge, 'Code' => strlen($code) > 48 ? substr($code, 0, 48) . '…' : $code];
+        }
+        return $liste;
+    }
+
+    /** Auswahl der Befehle fuer Senden und Loeschen im Formular. */
+    private function befehlsAuswahl(): array
+    {
+        $optionen = [];
+        foreach (array_keys($this->codes()) as $name) {
+            $optionen[] = ['caption' => (string) $name, 'value' => (string) $name];
+        }
+        return $optionen ?: [['caption' => '(noch keine Befehle)', 'value' => '']];
     }
 
     /** Schalter je angekreuztem Befehl, z. B. fuer die HomeKit-Bridge. */
     private function registerVariables(): void
     {
-        $codes = $this->codes();
         $soll = [];
         $pos = 10;
-        foreach (json_decode($this->ReadPropertyString('CommandSwitches'), true) ?: [] as $zeile) {
-            $name = (string) ($zeile['Name'] ?? '');
-            if (empty($zeile['Switch']) || !isset($codes[$name])) {
+        foreach ($this->schalterListe() as $zeile) {
+            if (!$zeile['Switch']) {
                 continue;
             }
-            $ident = self::schalterIdent($name);
+            $ident = self::schalterIdent($zeile['Name']);
             $soll[$ident] = true;
-            $this->RegisterVariableBoolean($ident, $name, self::pSchalter('Remote'), $pos++);
-            $this->EnableAction($ident);
+            $this->registriereVariable($ident, $zeile['Name'], VARIABLETYPE_BOOLEAN, self::pSchalter('signal-stream'), $pos++);
+            $this->MaintainAction($ident, true);
         }
         foreach (IPS_GetChildrenIDs($this->InstanceID) as $id) {
             $ident = IPS_GetObject($id)['ObjectIdent'];
@@ -498,11 +511,6 @@ class BroadlinkDevice extends IPSModule
     private static function schalterIdent(string $name): string
     {
         return sprintf('CMD_%08x', crc32($name));
-    }
-
-    private static function pSchalter(string $icon): array
-    {
-        return ['PRESENTATION' => self::P_SCHALTER, 'ICON_TRUE' => $icon, 'ICON_FALSE' => $icon, 'USE_ICON_FALSE' => false, 'USAGE_TYPE' => 0];
     }
 
     /** Setzt Felder in Formular-Elementen (auch verschachtelt) nach Name. */

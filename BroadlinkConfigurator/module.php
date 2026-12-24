@@ -16,11 +16,11 @@ use SymconBroadlink\Protocol;
  * Der Broadcast erreicht nur das eigene Netz. Fuer Geraete hinter einem
  * Router fragt die Suche jede Adresse aus "SearchRange" einzeln.
  */
-class BroadlinkConfigurator extends IPSModule
+class BroadlinkConfigurator extends IPSModuleStrict
 {
     private const GERAET = '{38C72C7F-C696-400F-90A3-8DF2B00FAC04}';
 
-    public function Create()
+    public function Create(): void
     {
         parent::Create();
         $this->RegisterPropertyString('SearchRange', '');
@@ -28,17 +28,17 @@ class BroadlinkConfigurator extends IPSModule
         $this->RegisterPropertyInteger('SearchTime', 3);
     }
 
-    public function ApplyChanges()
+    public function ApplyChanges(): void
     {
         parent::ApplyChanges();
         $this->SetStatus(IS_ACTIVE);
     }
 
-    public function GetConfigurationForm()
+    public function GetConfigurationForm(): string
     {
         $form = json_decode(file_get_contents(__DIR__ . '/form.json'), true);
         $form['actions'][0]['values'] = $this->eintraege();
-        return json_encode($form);
+        return (string) json_encode($form);
     }
 
     // ===================== Oeffentliche Funktionen =====================
